@@ -5,6 +5,9 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.TransitionDrawable;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -113,7 +116,7 @@ final class WallpaperPlayer {
         while (first != null) {
             Bitmap bitmap = decode(first);
             if (bitmap != null) {
-                show(bitmap);
+                show(bitmap, false);
                 // The picture covers the whole screen: the root's plain colour under it is overdraw.
                 root.setBackground(null);
                 displayed = first.getName();
@@ -194,7 +197,7 @@ final class WallpaperPlayer {
                     update();
                     return;
                 }
-                show(bitmap);
+                show(bitmap, true);
                 displayed = next.getName();
                 showCaption(true);
                 if (!displayed.equals(previous) || changed == 0) {
@@ -283,14 +286,25 @@ final class WallpaperPlayer {
         return key.toString();
     }
 
-    /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */
-    private void show(Bitmap bitmap) {
+    /** Puts a picture on screen; rotations cross-fade from the previous photo and release it afterwards. */
+    private void show(Bitmap bitmap, boolean fade) {
         Bitmap old = current;
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
-        image.setImageBitmap(bitmap);
-        if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
+        Drawable previous = image.getDrawable();
+        if (fade && old != null && old != bitmap && previous != null) {
+            BitmapDrawable from = new BitmapDrawable(root.getResources(), old);
+            BitmapDrawable to = new BitmapDrawable(root.getResources(), bitmap);
+            TransitionDrawable cross = new TransitionDrawable(new Drawable[]{from, to});
+            cross.setCrossFadeEnabled(true);
+            image.setImageDrawable(cross);
+            cross.startTransition(900);
+            image.postDelayed(old::recycle, 1100);
+        } else {
+            image.setImageBitmap(bitmap);
+            if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
+        }
     }
 
     private Bitmap decode(File file) {

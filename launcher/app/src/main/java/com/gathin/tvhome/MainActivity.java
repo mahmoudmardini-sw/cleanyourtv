@@ -25,6 +25,7 @@ import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -67,6 +68,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.PopupWindow;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -147,7 +149,31 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private WallpaperPlayer wallpaperPlayer;
     private GlassView glass;
     private View ambient;
+    private View nightDim;
     private TextView heroName;
+    /** Local prayer companion: next-prayer card at the top of Home (Essen table, Europe/Berlin). */
+    private LinearLayout prayerCard;
+    private TextView prayerTitle;
+    private TextView prayerName;
+    private TextView prayerTime;
+    private TextView prayerCountdown;
+    private TextView prayerBadge;
+    private ProgressBar prayerProgress;
+    private GradientDrawable prayerBgNormal;
+    private GradientDrawable prayerBgFocused;
+    /** Set when the prayer capsule opens the timetable, so focus comes back to it on return. */
+    private boolean returnFocusToPrayer;
+    private TextView hijriDate;
+    private boolean compactDock;
+    private boolean windowWasBlurred;
+    private boolean wallpaperRecoveryDone;
+    private final Runnable prayerTick = new Runnable() {
+        @Override
+        public void run() {
+            updatePrayerCard();
+            handler.postDelayed(this, 30_000L);
+        }
+    };
     /** The top shelf: heroName, plus the cinematic shelf's "Last opened" line and dock position dots. */
     private View hero;
     private TextView heroMeta;
@@ -455,6 +481,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // The pill follows the network callbacks and each return to Home; only the festive light follows the
             // signal level, so only it needs this minute's binder calls (about 7 ms on the UI thread).
             if (festive) updateWifiLabel();
+            updateNightDim();
             sky.update();
             wallpaperPlayer.update();
             handler.postDelayed(this, MINUTE_MS);
@@ -465,6 +492,262 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** clock_format, for the race panel's session times (the TextClocks take it in onCreate). */
     private String clockFormat = "system";
     private java.util.Map<Integer, String> homeHoldAppKeys = java.util.Collections.emptyMap();
+
+    /** Soft extra dimming of the wallpaper from 21:00 to 06:00; can be turned off in Customize. */
+    private void updateNightDim() {
+        if (nightDim == null) return;
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        boolean night = hour >= 21 || hour < 6;
+        float target = HomeExtras.showNightDim(this) && night ? 0.16f : 0f;
+        if (Math.abs(nightDim.getAlpha() - target) < 0.005f) return;
+        nightDim.animate().cancel();
+        nightDim.animate().alpha(target).setDuration(800).start();
+    }
+
+    /** Hijri date beside the Gregorian date. */
+    private void setupHijriAndAyah(Config cfg) {
+        Typeface arabicMedium = UiFont.get(this, R.string.font_arabic_medium);
+        hijriDate = new TextView(this);
+        hijriDate.setTextColor(0xD9FFFFFF);
+        hijriDate.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hijriDate.setTypeface(arabicMedium);
+        hijriDate.setShadowLayer(3f * density, 0f, density, 0x99000000);
+        hijriDate.setText(hijriToday());
+        boolean attachedToDate = false;
+        if (cfg.compactDock) {
+            View date = findViewById(R.id.date);
+            if (date != null && date.getParent() instanceof LinearLayout) {
+                LinearLayout column = (LinearLayout) date.getParent();
+                LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                hlp.topMargin = Math.round(1f * density);
+                hlp.gravity = Gravity.RIGHT;
+                column.addView(hijriDate, column.indexOfChild(date) + 1, hlp);
+                attachedToDate = true;
+            }
+        }
+        if (!attachedToDate) {
+            FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.gravity = Gravity.TOP | Gravity.LEFT;
+            hlp.leftMargin = Math.round(56f * density);
+            hlp.topMargin = Math.round(108f * density);
+            root.addView(hijriDate, hlp);
+        }
+    }
+
+    /** Applies the display toggles from Home settings (Hijri date, occasion greeting). */
+    private void refreshHomeExtras() {
+        if (hijriDate != null) {
+            hijriDate.setText(hijriToday());
+            hijriDate.setVisibility(HomeExtras.showHijri(this) ? View.VISIBLE : View.GONE);
+        }
+        if (greeting != null) updateGreeting();
+    }
+
+    private static String hijriToday() {
+        java.time.chrono.HijrahDate hd = java.time.chrono.HijrahDate.from(LocalDate.now());
+        int y = hd.get(java.time.temporal.ChronoField.YEAR);
+        int m = hd.get(java.time.temporal.ChronoField.MONTH_OF_YEAR);
+        int d = hd.get(java.time.temporal.ChronoField.DAY_OF_MONTH);
+        String[] months = {"محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة",
+                "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"};
+        return d + " " + months[Math.max(1, Math.min(12, m)) - 1] + " " + y + " هـ";
+    }
+
+    /** Friday, Ramadan and Eid override the regular day-part greeting with a family occasion line. */
+    private String occasionGreeting() {
+        if (!HomeExtras.showOccasions(this)) return null;
+        LocalDate today = LocalDate.now();
+        java.time.chrono.HijrahDate hd = java.time.chrono.HijrahDate.from(today);
+        int m = hd.get(java.time.temporal.ChronoField.MONTH_OF_YEAR);
+        int d = hd.get(java.time.temporal.ChronoField.DAY_OF_MONTH);
+        if (m == 9) return "رمضان كريم، أحلى عيلة";
+        if (m == 10 && d == 1) return "عيد فطر مبارك، أحلى عيلة";
+        if (m == 12 && d >= 10 && d <= 13) return "عيد أضحى مبارك، أحلى عيلة";
+        if (today.getDayOfWeek() == java.time.DayOfWeek.FRIDAY) return "جمعة مباركة، أحلى عيلة";
+        return null;
+    }
+
+    /** Adds the calm next-prayer capsule beside the gear; OK opens the full timetable. */
+    private void setupPrayerCard(Config cfg) {
+        PrayerSchedule schedule = PrayerSchedule.get(this);
+        if (schedule.next(PrayerSchedule.now()) == null) return;
+        Typeface arabicMedium = UiFont.get(this, R.string.font_arabic_medium);
+        prayerCard = new LinearLayout(this);
+        prayerCard.setOrientation(LinearLayout.VERTICAL);
+        prayerCard.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        prayerCard.setFocusable(true);
+        prayerCard.setClickable(true);
+        prayerCard.setFocusableInTouchMode(false);
+        float radius = (cfg.compactDock ? 20f : 22f) * density;
+        prayerBgNormal = new GradientDrawable();
+        prayerBgNormal.setColor(cfg.compactDock ? 0x73000000 : 0x66000000);
+        prayerBgNormal.setCornerRadius(radius);
+        prayerBgNormal.setStroke(Math.max(1, Math.round(density)), 0x40FFFFFF);
+        prayerBgFocused = new GradientDrawable();
+        prayerBgFocused.setColor(cfg.compactDock ? 0x8C000000 : 0x80000000);
+        prayerBgFocused.setCornerRadius(radius);
+        prayerBgFocused.setStroke(Math.max(2, Math.round(2f * density)), 0xFFE3C27A);
+        prayerCard.setBackground(prayerBgNormal);
+        prayerCard.setPadding(Math.round((cfg.compactDock ? 14f : 16f) * density), Math.round((cfg.compactDock ? 8f : 11f) * density),
+                Math.round((cfg.compactDock ? 14f : 18f) * density), Math.round((cfg.compactDock ? 8f : 11f) * density));
+        final boolean rtlMenuBar = getResources().getBoolean(R.bool.rtl_menu_bar);
+        final int towardGear = rtlMenuBar ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
+        final int outward = rtlMenuBar ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+        prayerCard.setOnFocusChangeListener((v, focused) -> {
+            prayerCard.setBackground(focused ? prayerBgFocused : prayerBgNormal);
+            if (!animations || reducedMotion) {
+                v.setScaleX(focused ? 1.03f : 1f);
+                v.setScaleY(focused ? 1.03f : 1f);
+            } else {
+                v.animate().scaleX(focused ? 1.03f : 1f).scaleY(focused ? 1.03f : 1f)
+                        .setDuration(140).start();
+            }
+        });
+        prayerCard.setOnClickListener(v -> {
+            returnFocusToPrayer = true;
+            startActivity(new Intent(this, PrayerTimesActivity.class));
+        });
+        prayerCard.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == outward) return true;
+            if (keyCode == towardGear) {
+                View gear = findViewById(R.id.btnSettings);
+                if (gear != null) gear.requestFocus();
+                return true;
+            }
+            return false;
+        });
+
+        if (cfg.compactDock) {
+            // One compact horizontal row, read right to left: prayer name, its time, then the countdown badge.
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            prayerBadge = new TextView(this);
+            prayerBadge.setTextColor(0xFFEBCB85);
+            prayerBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            prayerBadge.setTypeface(arabicMedium);
+            prayerBadge.setSingleLine(true);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(0x26E3C27A);
+            badgeBg.setCornerRadius(12f * density);
+            badgeBg.setStroke(Math.max(1, Math.round(density)), 0x55E3C27A);
+            prayerBadge.setBackground(badgeBg);
+            prayerBadge.setPadding(Math.round(9f * density), Math.round(5f * density),
+                    Math.round(9f * density), Math.round(5f * density));
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            badgeLp.setMarginEnd(Math.round(12f * density));
+            row.addView(prayerBadge, badgeLp);
+
+            prayerTime = new TextView(this);
+            prayerTime.setTextColor(Color.WHITE);
+            prayerTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+            prayerTime.setTypeface(UiFont.get(this, R.string.font_light));
+            row.addView(prayerTime);
+
+            prayerName = new TextView(this);
+            prayerName.setTextColor(Color.WHITE);
+            prayerName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+            prayerName.setTypeface(arabicMedium);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            nameLp.setMarginStart(Math.round(8f * density));
+            row.addView(prayerName, nameLp);
+            prayerCard.addView(row);
+        } else {
+            TextView title = new TextView(this);
+            title.setText("الصلاة القادمة");
+            title.setTextColor(0xB3FFFFFF);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            prayerCard.addView(title);
+
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            prayerName = new TextView(this);
+            prayerName.setTextColor(Color.WHITE);
+            prayerName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+            prayerName.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            line.addView(prayerName);
+            prayerTime = new TextView(this);
+            prayerTime.setTextColor(Color.WHITE);
+            prayerTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+            prayerTime.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            timeLp.setMarginStart(Math.round(10f * density));
+            line.addView(prayerTime, timeLp);
+            prayerCard.addView(line);
+
+            prayerCountdown = new TextView(this);
+            prayerCountdown.setTextColor(0xFFE3C27A);
+            prayerCountdown.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            prayerCard.addView(prayerCountdown);
+        }
+
+        FrameLayout.LayoutParams lp;
+        if (cfg.compactDock) {
+            lp = new FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.TOP | Gravity.RIGHT;
+            // Beside the gear icon (56dp side margin + 40dp gear + 12dp gap), level with it.
+            lp.rightMargin = Math.round(108f * density);
+            lp.topMargin = Math.round(128f * density);
+        } else {
+            lp = new FrameLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = Math.round(306f * density);
+            lp.topMargin = Math.round(28f * density);
+        }
+        root.addView(prayerCard, lp);
+        updatePrayerCard();
+    }
+
+    private void updatePrayerCard() {
+        if (prayerCard == null) return;
+        java.time.LocalDateTime now = PrayerSchedule.now();
+        PrayerSchedule schedule = PrayerSchedule.get(this);
+        PrayerSchedule.Next next = schedule.next(now);
+        if (next == null) {
+            prayerCard.setVisibility(View.GONE);
+            return;
+        }
+        prayerCard.setVisibility(View.VISIBLE);
+        prayerName.setText(next.name);
+        if (prayerTitle != null) prayerTitle.setText(next.fajr ? "الصلاة القادمة · بدون أذان" : "الصلاة القادمة");
+        prayerTime.setText(String.format(Locale.US, "%02d:%02d", next.at.getHour(), next.at.getMinute()));
+        String countdown = PrayerSchedule.countdown(now, next.at);
+        if (prayerBadge != null) prayerBadge.setText(next.fajr ? countdown + " · بدون أذان" : countdown);
+        if (prayerCountdown != null) prayerCountdown.setText(next.fajr ? countdown + " · بدون أذان" : countdown);
+        if (prayerProgress != null) prayerProgress.setProgress(Math.round(schedule.progress(now, next) * 1000f));
+    }
+
+    /**
+     * Xiaomi boots Home before shared storage is mounted, so the first start reads the cached theme (dock,
+     * layout) without its wallpaper files. Once storage is mounted, rebuild Home once so the pictures appear.
+     */
+    private void scheduleWallpaperRecovery(Config cfg) {
+        if (!cfg.wallpaperEnabled || !cfg.wallpapers.isEmpty()) return;
+        if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) return; // theme really has no picture
+        final long[] delays = {5000L, 12000L, 22000L};
+        for (long delay : delays) {
+            handler.postDelayed(() -> {
+                if (wallpaperRecoveryDone || isFinishing() || isDestroyed()) return;
+                if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+                    wallpaperRecoveryDone = true;
+                    recreate();
+                }
+            }, delay);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -494,6 +777,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         reducedMotion = cfg.reducedMotion;
         dockRow = cfg.dockRow;
         singleRow = cfg.singleRow;
+        compactDock = cfg.compactDock;
         focusOvershoot = cfg.focusOvershoot;
         festival = cfg.festival;
         festive = festival.active(LocalDate.now());
@@ -525,8 +809,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // the theme's background, so launch looks the same.
         getWindow().setBackgroundDrawable(null);
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
+        setupPrayerCard(cfg);
+        setupHijriAndAyah(cfg);
+        refreshHomeExtras();
+        PrayerAlarms.scheduleAll(this);
+        PrayerWatchService.start(this);
+        scheduleWallpaperRecovery(cfg);
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
+        nightDim = findViewById(R.id.nightDim);
+        updateNightDim();
         glass = findViewById(R.id.glass);
         glass.setStyle(cfg.glassStyle);
         if (festive) glass.setAccent(festival.accentColor());
@@ -539,6 +831,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         appGlow = cfg.appGlow;
         if (!ambientGlow) ambient.setVisibility(View.GONE);
         heroName = findViewById(R.id.heroName);
+        if (compactDock) {
+            // The compact dock has a quieter shelf title, close to the capsule, in the Arabic face.
+            heroName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f);
+            heroName.setTypeface(UiFont.get(this, R.string.font_arabic_medium));
+            heroName.setLetterSpacing(0f);
+            heroName.setShadowLayer(4f * density, 0f, density, 0x99000000);
+        }
         hero = findViewById(R.id.hero);
         // The hero is now a group (name, and the cinematic lines): without this every fade of the default
         // shelf would render it through an offscreen buffer first, as the glow above notes.
@@ -554,11 +853,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (cinematic) setUpCinematicShelf(cfg.cinematicScrim);
         // dock_title false: the name above the dock (and the cinematic lines under it) never shows; the glow
         // still follows the dock.
-        if (!cfg.dockTitle) hero.setVisibility(View.GONE);
+        // The app tile is recognisable on its own; compact_dock drops the large shelf name above the dock.
+        if (!cfg.dockTitle || compactDock) hero.setVisibility(View.GONE);
         greeting = findViewById(R.id.greeting);
         clockBlock = findViewById(R.id.leftBlock);
         clockRefresh = new ClockRefresh(clockBlock);
         greetingColor = greeting.getCurrentTextColor();
+        if (compactDock) applyCompactHeaderStyle();
         if (!cfg.showGreeting) greeting.setVisibility(View.GONE);
         // Keep the other header layouts as designed: their extra lines change the block's centre.
         if (!cfg.showGreeting && !cfg.dateBelowClock && !cfg.shamsiDate && !cfg.lunarDate
@@ -701,8 +1002,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
-                singleRow, cfg.dockBandAll));
+        boolean dockGlassOn = !cfg.compactDock || HomeExtras.dockGlassEnabled(this);
+        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass,
+                cfg.dockEvenPadding, cfg.dockBand && dockGlassOn, singleRow, cfg.dockBandAll, cfg.compactDock,
+                HomeExtras.dockScale(this)));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
@@ -730,10 +1033,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Keep the hero below the header when the library is enabled on a short screen,
             // even when the theme requests an extra visible row below the dock.
             int shelfClearance = cfg.appLibrary ? hero.getMeasuredHeight() + (int) (40 * density) : 0;
-            int want = Math.max(shelfClearance, h - dockRow - gridRows - (int) (AppAdapter.BOTTOM_ROOM_DP * density));
+            int want;
+            if (compactDock) {
+                // Compact capsule: the next row starts exactly below the screen and stays hidden until Down.
+                want = Math.max(shelfClearance, h - Math.round(AppAdapter.dockFootDp(this) * density));
+            } else {
+                want = Math.max(shelfClearance, h - dockRow - gridRows - (int) (AppAdapter.BOTTOM_ROOM_DP * density));
+            }
             // Where the rows cannot fit even at the smallest tile (3 rows with the title on), the title keeps its
             // room above the dock and the last rows run off the bottom instead of the title drawing over the clock.
-            if (MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
+            if (!compactDock && MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
             // No dock to push down: the grid starts at the top, with room for the first row's zoom and glass.
             if (!MainActivity.this.dockRow) want = (int) (AppAdapter.TOP_ROOM_DP * density);
             // A single row never shows the names under its tiles (the title above the row names the app), so the
@@ -771,8 +1080,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
                 if (wallpaperPlayer == null) return;
-                wallpaperPlayer.scrolledAway(rv.canScrollVertically(-1)
-                        && rv.computeVerticalScrollOffset() > captionScrollSlop);
+                boolean away = rv.canScrollVertically(-1)
+                        && rv.computeVerticalScrollOffset() > captionScrollSlop;
+                wallpaperPlayer.scrolledAway(away);
             }
         });
 
@@ -879,6 +1189,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         });
         btnLibraryTop.setVisibility(cfg.libraryButton && cfg.appLibrary ? View.VISIBLE : View.GONE);
         addTopBarApps(cfg.topBarApps, cfg.launchActions);
+        if (compactDock) applyTopBarFont();
         iconOnlyButtons = cfg.iconOnlyButtons;
         topMenu = cfg.topMenu;
         wifiIconOnly = iconOnlyButtons && cfg.wifiLabelWidth <= 0;
@@ -904,6 +1215,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             LinearLayout topButtons = findViewById(R.id.topButtons);
             RelativeLayout.LayoutParams tlp = (RelativeLayout.LayoutParams) topButtons.getLayoutParams();
             tlp.addRule(RelativeLayout.ALIGN_TOP, R.id.leftBlock);
+            tlp.bottomMargin = 0;
+            topButtons.setLayoutParams(tlp);
+            topButtons.setGravity(Gravity.CENTER_VERTICAL);
+        }
+        if (compactDock) {
+            // Compact Home: the gear sits at the right edge below the clock/date block.
+            LinearLayout topButtons = findViewById(R.id.topButtons);
+            RelativeLayout.LayoutParams tlp = (RelativeLayout.LayoutParams) topButtons.getLayoutParams();
+            tlp.removeRule(RelativeLayout.ALIGN_TOP);
+            tlp.removeRule(RelativeLayout.ALIGN_BOTTOM);
+            tlp.addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE);
+            tlp.topMargin = Math.round(102f * density);   // plus the 26dp top padding = 128dp from the screen top
             tlp.bottomMargin = 0;
             topButtons.setLayoutParams(tlp);
             topButtons.setGravity(Gravity.CENTER_VERTICAL);
@@ -934,6 +1257,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+                return true;
+            }
+            int towardPrayer = rtlMenuBar ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+            if (keyCode == towardPrayer && v.getId() == R.id.btnSettings && prayerCard != null
+                    && prayerCard.getVisibility() == View.VISIBLE && prayerCard.isFocusable()) {
+                prayerCard.requestFocus();
                 return true;
             }
             int firstButton = btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
@@ -1128,6 +1457,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onResume();
         resumed = true;
         inFront = true;
+        handler.removeCallbacks(prayerTick);
+        prayerTick.run();
+        refreshHomeExtras();
+        updateNightDim();
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1357,6 +1690,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         ambient.animate().cancel();
         heroArt.animate().cancel();
         handler.removeCallbacks(minuteTick);
+        handler.removeCallbacks(prayerTick);
         handler.removeCallbacks(openWhenOnline);
         startPending = null;   // leaving Home before the network came back: the boot's app stays closed
         stopStats();
@@ -1416,8 +1750,47 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             startPendingSettingsReorder();
             if (libraryFocusPending && appLibrary == null) focusLibrary();
             showCardPrompt();
+            if (windowWasBlurred) {
+                windowWasBlurred = false;
+                grid.postDelayed(this::ensureFocusVisible, 120);
+            }
         } else {
+            windowWasBlurred = true;
             cancelHoldOk();   // a dialog or another window took the remote while OK was held
+        }
+    }
+
+    /** After returning from Settings or another app, never leave the remote without a visible focus. */
+    private void ensureFocusVisible() {
+        if (!hasWindowFocus() || isFinishing() || adapter == null || !tilesReady) return;
+        if (returnFocusToPrayer) {
+            returnFocusToPrayer = false;
+            if (prayerCard != null && prayerCard.getVisibility() == View.VISIBLE && prayerCard.isFocusable()) {
+                prayerCard.requestFocus();
+                return;
+            }
+        }
+        View focused = getCurrentFocus();
+        if (focused == prayerCard && prayerCard != null) {
+            hideGlass();   // the capsule draws its own gold focus ring
+            return;
+        }
+        if (focused != null && focused.getId() == R.id.card) {
+            int pos = focusedTilePosition();
+            if (pos >= 0) onTileFocused(pos, focused);
+            return;
+        }
+        if (focused instanceof TextView) {
+            hideGlass();   // a top-bar button keeps its own pill highlight
+            return;
+        }
+        // Only reuse an attached tile view; never scroll from here, so a cold start keeps the dock parked.
+        int pos = Math.max(0, Math.min(lastFocused, adapter.appCount() - 1));
+        RecyclerView.ViewHolder vh = adapter.appCount() > 0 ? grid.findViewHolderForAdapterPosition(pos) : null;
+        View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
+        if (card != null) {
+            if (card.isFocused()) onTileFocused(pos, card);
+            else card.requestFocus();
         }
     }
 
@@ -1888,6 +2261,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Rect r = tileRect;
         r.set(0, 0, card.getWidth(), card.getHeight());
         root.offsetDescendantRectToMyCoords(card, r);
+        // offsetDescendantRectToMyCoords ignores translation: the compact dock slides each card sideways.
+        r.offset(Math.round(card.getTranslationX()), 0);
         float pad = 6f * density;        // matches GlassView's glow inset
         float scale = adapter.focusScale();
         float w = card.getWidth() * scale + 2 * pad;
@@ -1974,6 +2349,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Rect r = tileRect;
         r.set(0, 0, card.getWidth(), card.getHeight());
         root.offsetDescendantRectToMyCoords(card, r);
+        r.offset(Math.round(card.getTranslationX()), 0);
         if (!glassShown || card.getWidth() != glassCardW || glass.getWidth() != w || glass.getHeight() != h
                 || !glassCardRect.equals(r)) {
             onTileFocused(pos, card);
@@ -2669,6 +3045,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
             if (launch == null) launch = pm.getLaunchIntentForPackage(pkg);
             if (launch == null) continue;   // not installed, or disabled
+            if (compactDock && "com.gathin.settings".equals(pkg)) {
+                // Customization lives in the gear dropdown on compact Home; the shortcut stays hidden from the grid.
+                continue;
+            }
             // Use the same configured launch_actions as tiles; retain the normal entry if unavailable.
             launch = LaunchActions.select(pkg, launchActions, launch, (targetPackage, action) -> {
                 Intent custom = LaunchActions.intent(targetPackage, action);
@@ -2698,6 +3078,78 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // After the network pill and the VPN pill; the Hebrew bar runs the other way, so before both there.
             bar.addView(button, bar.indexOfChild(getResources().getBoolean(R.bool.rtl_menu_bar) ? btnVpn : btnWifi));
             topAppButtons.add(button);
+        }
+    }
+
+    /** Applies the Arabic UI face to every top-bar pill; the clock and prayer time keep Outfit. */
+    private void applyTopBarFont() {
+        Typeface arabicMedium = UiFont.get(this, R.string.font_arabic_medium);
+        ViewGroup bar = findViewById(R.id.topButtons);
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View child = bar.getChildAt(i);
+            if (child instanceof TextView) ((TextView) child).setTypeface(arabicMedium);
+        }
+    }
+
+    /** Gives the greeting and the date block a clearer hierarchy, in the bundled Arabic face, top right. */
+    private void applyCompactHeaderStyle() {
+        Typeface arabicMedium = UiFont.get(this, R.string.font_arabic_medium);
+        Typeface arabicRegular = UiFont.get(this, R.string.font_arabic_regular);
+        greeting.setGravity(Gravity.RIGHT);
+        greeting.setTypeface(arabicMedium);
+        greeting.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        greeting.setLetterSpacing(0f);
+        greeting.setAllCaps(false);
+        greeting.setTextColor(0xF2FFFFFF);
+        greeting.setShadowLayer(3f * density, 0f, density, 0x99000000);
+        greetingColor = greeting.getCurrentTextColor();
+        if (hijriDate != null) hijriDate.setGravity(Gravity.RIGHT);
+        TextView date = findViewById(R.id.date);
+        if (date != null) {
+            date.setTypeface(arabicRegular);
+            date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            date.setLetterSpacing(0f);
+            date.setAllCaps(false);
+            date.setTextColor(0xE6FFFFFF);
+            date.setShadowLayer(3f * density, 0f, density, 0x99000000);
+            date.setGravity(Gravity.RIGHT);
+            ViewGroup.LayoutParams dlp = date.getLayoutParams();
+            dlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            date.setLayoutParams(dlp);
+            // Mirror the clock row to the right corner: date column left, divider, the big clock at the far right.
+            View dateColumn = (View) date.getParent();
+            View clock = findViewById(R.id.clock);
+            View ampm = findViewById(R.id.ampm);
+            View divider = findViewById(R.id.clockDivider);
+            if (divider != null) divider.setBackgroundColor(0x40FFFFFF);
+            if (dateColumn instanceof LinearLayout) {
+                LinearLayout column = (LinearLayout) dateColumn;
+                column.setGravity(Gravity.RIGHT);
+                LinearLayout.LayoutParams colLp = (LinearLayout.LayoutParams) column.getLayoutParams();
+                colLp.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                colLp.weight = 0;
+                column.setLayoutParams(colLp);
+                View parent = (View) column.getParent();
+                if (parent instanceof LinearLayout) {
+                    LinearLayout clockRow = (LinearLayout) parent;
+                    clockRow.removeAllViews();
+                    clockRow.setGravity(Gravity.RIGHT);
+                    clockRow.addView(column);
+                    if (divider != null) clockRow.addView(divider);
+                    if (clock != null) clockRow.addView(clock);
+                    if (ampm != null) clockRow.addView(ampm);
+                }
+            }
+        }
+        // Let the header span the full padded width and hug the right edge, where the gear sits below it.
+        View leftBlock = findViewById(R.id.leftBlock);
+        if (leftBlock != null) {
+            RelativeLayout.LayoutParams llp = (RelativeLayout.LayoutParams) leftBlock.getLayoutParams();
+            llp.removeRule(RelativeLayout.START_OF);
+            llp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            llp.setMarginEnd(0);
+            leftBlock.setLayoutParams(llp);
+            if (leftBlock instanceof LinearLayout) ((LinearLayout) leftBlock).setGravity(Gravity.RIGHT);
         }
     }
 
@@ -2848,9 +3300,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             else res = R.string.good_night;
         }
         String festiveGreeting = festive ? festival.greetingText(getResources()) : "";
+        String occasion = festiveGreeting.isEmpty() ? occasionGreeting() : null;
         if (!festiveGreeting.isEmpty()) {
             greeting.setText(festiveGreeting);
             greeting.setTextColor(liftTowardsWhite(festival.accentColor(), 0.25f));
+        } else if (occasion != null) {
+            greeting.setText(occasion);
+            greeting.setTextColor(0xFFE3C27A);
         } else {
             greeting.setText(greetingName.isEmpty() ? getString(res)
                     : getString(R.string.greeting_with_name, getString(res), greetingName));
@@ -3152,10 +3608,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         pill.setContentDescription(pill.getText());
         pill.setText(null);
         pill.setMaxWidth(Integer.MAX_VALUE);
-        int pad = Math.round(10 * density);
+        int pad = Math.round(9 * density);
         pill.setPaddingRelative(pad, 0, pad, 0);
         pill.setCompoundDrawablePadding(0);
-        pill.getLayoutParams().width = Math.round(42 * density);
+        pill.getLayoutParams().width = Math.round(40 * density);
     }
 
     // ---- festive skin ------------------------------------------------------------------------------
@@ -3757,8 +4213,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private View addInputRow(LinearLayout rows, PopupWindow popup, int iconRes, String title, int state, Runnable action) {
         View row = getLayoutInflater().inflate(R.layout.item_input, rows, false);
         ((ImageView) row.findViewById(R.id.icon)).setImageResource(iconRes);
-        ((TextView) row.findViewById(R.id.title)).setText(title);
+        TextView titleView = row.findViewById(R.id.title);
+        titleView.setText(title);
+        if (compactDock) titleView.setTypeface(UiFont.get(this, R.string.font_arabic_medium));
         TextView status = row.findViewById(R.id.status);
+        if (compactDock) status.setTypeface(UiFont.get(this, R.string.font_arabic_regular));
         View dot = row.findViewById(R.id.dot);
         // This TV reports "standby" for every port whether or not something is plugged in, so only
         // definite states are shown.
@@ -3790,14 +4249,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         PopupWindow popup = glassPopup(panel, (int) (220 * density));
         // Inputs opens its own list once this one has closed.
         if (showInputsMenuRow) addInputRow(rows, popup, R.drawable.ic_input, getString(R.string.inputs), -1, () -> root.post(this::showInputs));
-        addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.quick_network), -1, this::openNetworkPill);
+        addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.wifi), -1, this::openNetworkPill);
         CharSequence network = wifiIconOnly ? btnWifi.getContentDescription() : btnWifi.getText();
         if (!TextUtils.isEmpty(network)) {
             TextView status = rows.getChildAt(rows.getChildCount() - 1).findViewById(R.id.status);
             status.setText(network);
             status.setVisibility(View.VISIBLE);
         }
-        addInputRow(rows, popup, R.drawable.ic_swap_vert, getString(R.string.reorder), -1, this::toggleReorder);
+        addInputRow(rows, popup, R.drawable.ic_prayer_times, getString(R.string.prayer_times_title), -1,
+                () -> startActivity(new Intent(this, PrayerTimesActivity.class)));
+        if (compactDock) {
+            addInputRow(rows, popup, R.drawable.ic_tune, getString(R.string.customize), -1,
+                    () -> startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
+        }
         if (launcherSettingsButton) {
             addInputRow(rows, popup, R.drawable.ic_home_settings_pill, getString(R.string.launcher_settings), -1,
                     () -> startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));

@@ -2,7 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FF101419"
+    android:background="@drawable/bg_settings_gradient"
     android:fillViewport="true">
 
     <LinearLayout
@@ -19,7 +19,8 @@
             android:layout_height="wrap_content"
             android:text="@string/launcher_settings"
             android:textColor="#FFFFFFFF"
-            android:textSize="34sp" />
+            android:textSize="32sp"
+            android:fontFamily="@string/font_arabic_medium" />
 
         <TextView
             android:id="@+id/reorderChoice"
@@ -29,9 +30,128 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/wallpaperChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="22dp" />
+
+        <!-- Local prayer companion and Home extras -->
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="24dp"
+            android:text="@string/home_prayer_section"
+            android:textColor="#FFE3C27A"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/adhanEnabledChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/home_adhan_volume_label"
+            android:textColor="#FFFFFFFF"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/vol10" style="@style/SettingsColumnChoice" android:text="10%" />
+            <TextView android:id="@+id/vol20" style="@style/SettingsColumnChoice" android:text="20%" />
+            <TextView android:id="@+id/vol30" style="@style/SettingsColumnChoice" android:text="30%" />
+            <TextView android:id="@+id/vol40" style="@style/SettingsColumnChoice" android:text="40%" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/todayTimesChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:id="@+id/testAdhanChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp"
+            android:text="@string/home_test_adhan" />
+
+        <TextView
+            android:id="@+id/stopAdhanChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp"
+            android:text="@string/home_stop_adhan" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/apps_settings_section"
+            android:textColor="#FFE3C27A"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/quranSettingsChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp"
+            android:text="@string/quran_settings_row" />
+
+        <TextView
+            android:id="@+id/makkahSettingsChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp"
+            android:text="@string/makkah_settings_row" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/home_display_section"
+            android:textColor="#FFE3C27A"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/hijriChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:id="@+id/occasionsChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:id="@+id/nightDimChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/home_sleep_label"
+            android:textColor="#FFFFFFFF"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/sleepOff" style="@style/SettingsColumnChoice" android:text="@string/home_sleep_off" />
+            <TextView android:id="@+id/sleep30" style="@style/SettingsColumnChoice" android:text="30" />
+            <TextView android:id="@+id/sleep60" style="@style/SettingsColumnChoice" android:text="60" />
+            <TextView android:id="@+id/sleep90" style="@style/SettingsColumnChoice" android:text="90" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
             android:text="@string/columns_label"
             android:textColor="#FFFFFFFF"
             android:textSize="20sp" />
@@ -92,6 +212,30 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
+            android:text="@string/dock_size_label"
+            android:textColor="#FFFFFFFF"
+            android:textSize="20sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/dockSmall" style="@style/SettingsColumnChoice" android:text="@string/dock_size_small" />
+            <TextView android:id="@+id/dockMedium" style="@style/SettingsColumnChoice" android:text="@string/dock_size_medium" />
+            <TextView android:id="@+id/dockLarge" style="@style/SettingsColumnChoice" android:text="@string/dock_size_large" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/dockGlassChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
             android:text="@string/dream_name"
             android:textColor="#FFFFFFFF"
             android:textSize="20sp" />
@@ -106,11 +250,6 @@
             <TextView android:id="@+id/clock12" style="@style/SettingsColumnChoice" android:text="@string/clock_format_12" />
             <TextView android:id="@+id/clock24" style="@style/SettingsColumnChoice" android:text="@string/clock_format_24" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/wallpaperChoice"
-            style="@style/SettingsRow"
-            android:layout_marginTop="28dp" />
 
         <TextView
             android:id="@+id/animationsChoice"

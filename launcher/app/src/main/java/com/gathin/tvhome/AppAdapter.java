@@ -103,6 +103,21 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     static final float FOCUS_SCALE = 1.10f;
     /** Design size of a tile (dp); tiles shrink from here when the columns don't fit, see tileWidthPx. */
     static final float DESIGN_W_DP = 180f, DESIGN_H_DP = 101f;
+    /** compact_dock: small centred dock tiles, tight gaps and a thin padded capsule. */
+    static final float DOCK_W_DP = 132f, DOCK_H_DP = 74f, DOCK_GAP_DP = 14f, DOCK_PAD_DP = 14f;
+    /** Bottom room under the compact dock capsule. */
+    static final float DOCK_MARGIN_DP = 26f;
+    /** Compact dock row: card top is 6dp decoration + 8dp item padding below the row start. */
+    static final float DOCK_CARD_TOP_DP = 6f + 8f;
+    /** Height from the grid's padding line to the bottom of the compact dock capsule. */
+    static final float DOCK_FOOT_DP = DOCK_CARD_TOP_DP + DOCK_H_DP + DOCK_PAD_DP + DOCK_MARGIN_DP;
+    /** Height of the compact dock's capsule bottom offset after the on-TV size choice. */
+    static float dockFootDp(Context ctx) {
+        float s = HomeExtras.dockScale(ctx);
+        return DOCK_CARD_TOP_DP + DOCK_H_DP * s + DOCK_PAD_DP * s + DOCK_MARGIN_DP;
+    }
+    /** Bottom decoration offset that pushes the next row just off screen while parked on the dock. */
+    static final float DOCK_DECOR_BOTTOM_DP = DOCK_FOOT_DP - (6f + 16f + DOCK_H_DP);
 
     /**
      * Tile width for a grid of this inner width: the cell minus room for the focus zoom and the glass
@@ -189,6 +204,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean dockRow;
     /** config single_row: tiles sit in one sideways row, each as wide as a grid column would be. */
     private final boolean singleRow;
+    /** config compact_dock: the dock's centred capsule with smaller tiles. */
+    private final boolean compactDock;
+    /** Compact dock geometry after the small/medium/large choice in Customize. */
+    private final float dockW, dockH, dockGap;
     /** config always_show_names: the alpha of an unfocused tile's name (0 hides it). */
     private final float restNameAlpha;
     /** cinematic_home: only then does a launch record the last-opened app the shelf uses. */
@@ -243,6 +262,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.dockTitle = cfg.dockTitle;
         this.dockRow = cfg.dockRow;
         this.singleRow = cfg.singleRow;
+        this.compactDock = cfg.compactDock;
+        float dockScale = HomeExtras.dockScale(ctx);
+        this.dockW = DOCK_W_DP * dockScale;
+        this.dockH = DOCK_H_DP * dockScale;
+        this.dockGap = DOCK_GAP_DP * dockScale;
         this.restNameAlpha = cfg.alwaysShowNames ? 0.75f : 0f;
         this.cinematic = cfg.cinematicHome;
         this.launchActions = cfg.launchActions;
@@ -457,7 +481,69 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             View label = v.findViewById(R.id.label);
             label.setPadding(label.getPaddingLeft(), label.getPaddingTop(), label.getPaddingRight(), Math.round(4f * density));
         }
-        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
+        Holder holder = new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
+        holder.baseCardW = w;
+        holder.baseCardH = h;
+        return holder;
+    }
+
+    /** Horizontal shift (px) that turns the four full-width dock cells into one centred compact strip. */
+    private float dockShiftX(int position) {
+        if (!compactDock || singleRow || position < 0 || position >= dockSize) return 0f;
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        float d = dm.density;
+        // The activity's own horizontal padding is 56dp and the grid adds 10dp on each side.
+        float inner = dm.widthPixels - (2f * 56f + 2f * 10f) * d;
+        if (inner <= 0f) return 0f;
+        float cell = inner / dockSize;
+        float total = dockSize * dockW * d + (dockSize - 1) * dockGap * d;
+        float targetCenter = inner / 2f - total / 2f
+                + position * (dockW + dockGap) * d + dockW * d / 2f;
+        return targetCenter - (position + 0.5f) * cell;
+    }
+
+    /** Applies the card and icon sizes for either the grid or the compact dock tile. */
+    private void applyCardSize(Holder h, int widthPx, int heightPx, boolean dockKind) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        ViewGroup.LayoutParams cardLp = h.card.getLayoutParams();
+        if (cardLp.width != widthPx || cardLp.height != heightPx) {
+            cardLp.width = widthPx;
+            cardLp.height = heightPx;
+            h.card.setLayoutParams(cardLp);
+        }
+        ViewGroup.MarginLayoutParams nameLp = (ViewGroup.MarginLayoutParams) h.name.getLayoutParams();
+        if (nameLp.width != widthPx || nameLp.topMargin != heightPx + Math.round((dockRow ? 7 : 4) * d)) {
+            nameLp.width = widthPx;
+            nameLp.topMargin = heightPx + Math.round((dockRow ? 7 : 4) * d);
+            h.name.setLayoutParams(nameLp);
+        }
+        FrameLayout.LayoutParams iconLp = (FrameLayout.LayoutParams) h.icon.getLayoutParams();
+        int iconSize;
+        int iconBottom;
+        int labelBottom;
+        if (uniformTiles) {
+            iconSize = Math.round(heightPx * ICON_SHARE);
+            iconBottom = 0;
+            labelBottom = Math.round(8 * d);
+        } else if (heightPx < Math.round(DESIGN_H_DP * d)) {
+            float scale = (float) heightPx / (DESIGN_H_DP * d);
+            iconSize = Math.round(48f * d * scale);
+            iconBottom = Math.round(14f * d * scale);
+            labelBottom = Math.round(4f * d);
+        } else {
+            iconSize = Math.round(48 * d);
+            iconBottom = Math.round(14 * d);
+            labelBottom = Math.round(8 * d);
+        }
+        if (iconLp.width != iconSize || iconLp.height != iconSize || iconLp.bottomMargin != iconBottom) {
+            iconLp.width = iconLp.height = iconSize;
+            iconLp.bottomMargin = iconBottom;
+            h.icon.setLayoutParams(iconLp);
+        }
+        if (h.label.getPaddingBottom() != labelBottom) {
+            h.label.setPadding(h.label.getPaddingLeft(), h.label.getPaddingTop(),
+                    h.label.getPaddingRight(), labelBottom);
+        }
     }
 
     @Override
@@ -470,7 +556,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             // A free dock slot keeps its place in the row and the band, but shows nothing and takes no focus.
             h.card.setVisibility(View.INVISIBLE);
             h.card.setFocusable(false);
-            h.name.setVisibility(View.INVISIBLE);
+            if (compactDock && dockRow && !singleRow && position < dockSize) {
+                float d = ctx.getResources().getDisplayMetrics().density;
+                applyCardSize(h, Math.round(dockW * d), Math.round(dockH * d), true);
+                h.card.setTranslationX(dockShiftX(position));
+                h.name.setVisibility(View.GONE);
+            } else {
+                h.name.setVisibility(View.INVISIBLE);
+            }
             h.banner.setImageDrawable(null);
             h.icon.setImageDrawable(null);
             h.card.setOnClickListener(null);
@@ -483,7 +576,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // The dock has no labels, unless always_show_names asks for them (DockDecoration then makes room in the band).
         // In a single row every tile is the dock's kind: the big title above names it.
         boolean dockKind = DockSlots.inDockRow(dockRow, singleRow, position, dockSize);
-        h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
+        int widthPx = h.baseCardW, heightPx = h.baseCardH;
+        if (compactDock && dockKind) {
+            float d = ctx.getResources().getDisplayMetrics().density;
+            widthPx = Math.round(dockW * d);
+            heightPx = Math.round(dockH * d);
+        }
+        applyCardSize(h, widthPx, heightPx, dockKind);
+        // compact_dock: slide each dock tile from its full-width cell towards the centred strip.
+        float shiftX = compactDock && dockKind ? dockShiftX(position) : 0f;
+        if (h.card.getTranslationX() != shiftX) h.card.setTranslationX(shiftX);
+        if (dockKind && restNameAlpha == 0f) h.name.setVisibility(View.GONE);
+        else if (!dockKind && restNameAlpha == 0f) h.name.setVisibility(View.INVISIBLE);
+        else h.name.setVisibility(View.VISIBLE);
         h.inDock = dockKind;
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         h.name.setAlpha(focused ? 1f : restNameAlpha);
@@ -928,6 +1033,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final boolean overshoot;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
+        /** Grid-size card dimensions, restored when a recycled holder lands outside compact_dock. */
+        int baseCardW, baseCardH;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
                boolean reducedMotion, float restNameAlpha, boolean overshoot) {

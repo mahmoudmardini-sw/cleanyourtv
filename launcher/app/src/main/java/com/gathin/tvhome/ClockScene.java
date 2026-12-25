@@ -13,10 +13,20 @@ import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextClock;
+import android.widget.TextView;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -42,7 +52,11 @@ final class ClockScene {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
+    private final View root;
     private final View content;
+    /** clock_corner: a small, fixed clock with a welcome line in the top-left corner instead of the drifting hero clock. */
+    private boolean cornerMode;
+    private String cornerGreeting = "";
     private final ClockRefresh clockRefresh;
     private final ImageView ambient;
     private final GradientDrawable glow;
@@ -71,8 +85,10 @@ final class ClockScene {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            moveClock();
-            shiftGlow();
+            if (!cornerMode) {
+                moveClock();
+                shiftGlow();
+            }
             advanceWallpaper();
             handler.postDelayed(this, MOVE_MS);
         }
@@ -80,6 +96,7 @@ final class ClockScene {
 
     /** root is the inflated dream_clock layout. */
     ClockScene(View root) {
+        this.root = root;
         content = root.findViewById(R.id.dreamContent);
         clockRefresh = new ClockRefresh(content);
         ambient = root.findViewById(R.id.dreamAmbient);
@@ -127,6 +144,11 @@ final class ClockScene {
         }
         // clock_glow false: plain black behind the clock (OLED); the clock itself still moves every minute.
         glowOff = !cfg.clockGlow;
+        readCornerOptions(ctx);
+        if (cornerMode) {
+            glowOff = true;             // the corner clock leaves the picture alone, with no moving colour glow
+            applyCornerLayout();
+        }
         if (glowOff) ambient.setBackground(null);
         if (!cfg.clockWallpaper) return;
         // What Home plays, and Config puts the single wallpaper in it when a theme has no collection.
@@ -152,6 +174,81 @@ final class ClockScene {
         trueColor = cfg.wallpaperTrueColor;
         wallpaperShade = (cfg.clockWallpaperDim * 255 / 100) << 24;
         wallpaperRes = ctx.getResources();
+    }
+
+    /**
+     * Local corner-clock look for this TV: clock_corner and clock_greeting in the theme's config.json.
+     * Read from the theme file, or Home's internal copy before shared storage is mounted. Absent or
+     * unreadable keys keep the original drifting clock.
+     */
+    private void readCornerOptions(Context ctx) {
+        JSONObject json = null;
+        File dir = Config.dir(ctx);
+        if (dir != null) json = readThemeJson(new File(dir, Config.FILE_NAME));
+        if (json == null) json = readThemeJson(new File(ctx.getFilesDir(), Config.FILE_NAME));
+        if (json == null) return;
+        cornerMode = json.optBoolean("clock_corner", false);
+        cornerGreeting = json.optString("clock_greeting", "").trim();
+    }
+
+    private static JSONObject readThemeJson(File file) {
+        if (file == null || !file.isFile() || file.length() > 64 * 1024) return null;
+        try (InputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /** Shrinks the clock, adds the greeting and gives the corner group a quiet dark glass card. */
+    @SuppressWarnings("deprecation")
+    private void applyCornerLayout() {
+        float d = content.getResources().getDisplayMetrics().density;
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(0x66000000);
+        card.setCornerRadius(22f * d);
+        content.setBackground(card);
+        content.setPadding(Math.round(20f * d), Math.round(13f * d), Math.round(22f * d), Math.round(13f * d));
+
+        TextClock clock = root.findViewById(R.id.dreamClock);
+        if (clock != null) {
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+            clock.setLetterSpacing(-0.02f);
+            clock.setTextColor(0xF2FFFFFF);
+        }
+        TextView ampm = root.findViewById(R.id.dreamAmPm);
+        if (ampm != null) {
+            ampm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            ampm.setAlpha(0.8f);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) ampm.getLayoutParams();
+            lp.setMarginStart(Math.round(6f * d));
+            ampm.setLayoutParams(lp);
+        }
+        TextView greeting = root.findViewById(R.id.dreamGreeting);
+        if (greeting != null) {
+            if (!cornerGreeting.isEmpty()) {
+                greeting.setText(cornerGreeting);
+                greeting.setVisibility(View.VISIBLE);
+            }
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) greeting.getLayoutParams();
+            lp.setMarginStart(Math.round(2f * d));
+            lp.topMargin = Math.round(4f * d);
+            greeting.setLayoutParams(lp);
+        }
+        TextClock date = root.findViewById(R.id.dreamDate);
+        if (date != null) {
+            date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            date.setLetterSpacing(0.05f);
+            date.setTextColor(0xB3FFFFFF);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) date.getLayoutParams();
+            lp.setMarginStart(Math.round(2f * d));
+            lp.topMargin = Math.round(2f * d);
+            date.setLayoutParams(lp);
+        }
     }
 
     private void loadWallpaper() {
@@ -240,6 +337,12 @@ final class ClockScene {
 
     /** A random spot that keeps the whole clock on screen, with the glow centred behind it. */
     private void placeClock() {
+        if (cornerMode) {
+            float d = content.getResources().getDisplayMetrics().density;
+            content.setX(Math.round(44f * d));
+            content.setY(Math.round(32f * d));
+            return;
+        }
         View parent = (View) content.getParent();
         int maxX = Math.max(0, parent.getWidth() - content.getWidth());
         int maxY = Math.max(0, parent.getHeight() - content.getHeight());
@@ -254,7 +357,7 @@ final class ClockScene {
     }
 
     private void shiftGlow() {
-        if (wallpaperShown || glowOff) return;
+        if (cornerMode || wallpaperShown || glowOff) return;
         int from = glowColor;
         colorIndex = (colorIndex + 1) % PALETTE.length;
         int to = PALETTE[colorIndex];

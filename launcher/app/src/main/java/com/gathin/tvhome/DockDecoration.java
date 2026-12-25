@@ -34,6 +34,10 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     private final boolean singleRow;
     /** dock_band_all: in a single row, the band runs behind every app instead of the dock apps only. */
     private final boolean bandAll;
+    /** compact_dock: tight capsule around the small centred tiles, with extra bottom offset to hide the next row. */
+    private final boolean compactDock;
+    /** Small/medium/large on-TV scaling of the compact dock tiles and capsule padding. */
+    private final float compactScale;
 
     /**
      * @param translucent the cinematic shelf's band: the artwork and the glow show through it.
@@ -46,10 +50,13 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
      * @param bandAll     with singleRow, the band runs behind every app in the row (dock_band_all).
      */
     DockDecoration(int dockSize, float density, boolean translucent, boolean names, int opacity, boolean lightGlass,
-                   boolean evenPadding, boolean bandVisible, boolean singleRow, boolean bandAll) {
+                   boolean evenPadding, boolean bandVisible, boolean singleRow, boolean bandAll, boolean compactDock,
+                   float compactScale) {
         this.dockSize = dockSize;
         this.singleRow = singleRow;
         this.bandAll = singleRow && bandAll;
+        this.compactDock = compactDock;
+        this.compactScale = compactScale;
         this.density = density;
         this.namesRoom = names ? 22 * density : 0;
         this.lightGlass = lightGlass;
@@ -58,7 +65,8 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         band.setColor(translucent ? 0x8C121014 : (Math.round(opacity * 2.55f) << 24) | 0x141416);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(density);
-        edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
+        edge.setColor(compactDock && lightGlass ? 0x52FFFFFF
+                : lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
     }
 
     /** Concentric corners: the band's radius is the tiles' radius plus the band's padding around them. */
@@ -81,7 +89,9 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         int pos = parent.getChildAdapterPosition(view);
         if (pos >= 0 && (singleRow || pos < dockSize)) {
             outRect.top = (int) (6 * density);
-            outRect.bottom = (int) (12 * density);
+            // compact dock: 18dp fixed (top offset, card padding/gap room) plus the scaled capsule padding.
+            float compactBottom = 18f + AppAdapter.DOCK_PAD_DP * compactScale;
+            outRect.bottom = (int) ((compactDock ? compactBottom : 12f) * density);
         }
     }
 
@@ -97,8 +107,8 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             RecyclerView.ViewHolder vh = parent.getChildViewHolder(child);
             View card = vh instanceof AppAdapter.Holder ? ((AppAdapter.Holder) vh).card : child.findViewById(R.id.card);
             if (card == null) continue;
-            float l = child.getLeft() + card.getLeft();
-            float t = child.getTop() + card.getTop() + child.getTranslationY();
+            float l = child.getLeft() + card.getLeft() + child.getTranslationX() + card.getTranslationX();
+            float t = child.getTop() + card.getTop() + child.getTranslationY() + card.getTranslationY();
             float r = l + card.getWidth();
             float b = t + card.getHeight();
             cardWidth = card.getWidth();
@@ -119,7 +129,12 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         float sidePad = 22 * density;
         float side = Math.max(0f, Math.min(sidePad, Math.min(rect.left, parent.getWidth() - rect.right) - density));
         float radius = AppAdapter.cornerRadius(cardWidth, density);
-        if (evenPadding) {
+        if (compactDock) {
+            // The compact dock's own capsule: a fixed, tight pad concentric with the smaller tiles.
+            float compactPad = AppAdapter.DOCK_PAD_DP * compactScale * density;
+            rect.inset(-compactPad, -compactPad);
+            radius = radiusPx(radius, compactPad);
+        } else if (evenPadding) {
             // The same padding on all four sides, so the band's corners are concentric with the tiles' everywhere.
             int inner = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
             // A single row's tiles can run off the screen, so only its top limits the padding; its ends are clamped below.
@@ -141,7 +156,10 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         rect.bottom += namesRoom;
         if (lightGlass && (rect.top != shaderTop || rect.bottom != shaderBottom)) {
             // The pills' glass (pill_bg: white, 18% fading to 8%), a little fainter over this much larger area.
-            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, 0x24FFFFFF, 0x0DFFFFFF,
+            // The compact capsule is smaller, so its glass can be a touch brighter and still stay calm.
+            int glassTop = compactDock ? 0x33FFFFFF : 0x24FFFFFF;
+            int glassBottom = compactDock ? 0x14FFFFFF : 0x0DFFFFFF;
+            band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, glassTop, glassBottom,
                     Shader.TileMode.CLAMP));
             shaderTop = rect.top;
             shaderBottom = rect.bottom;

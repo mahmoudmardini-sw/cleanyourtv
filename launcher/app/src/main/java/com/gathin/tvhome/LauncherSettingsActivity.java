@@ -3,6 +3,7 @@ package com.gathin.tvhome;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -10,14 +11,17 @@ import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /** Remote-friendly settings owned by the launcher; system settings stay one row away. */
 public final class LauncherSettingsActivity extends Activity {
@@ -32,6 +36,12 @@ public final class LauncherSettingsActivity extends Activity {
     private final TextView[] rowChoices = new TextView[4];
     private static final int[] DOCK_OPACITIES = {100, 70, 50, 30};
     private final TextView[] dockChoices = new TextView[DOCK_OPACITIES.length];
+    private static final String[] DOCK_SIZES = {HomeExtras.DOCK_SIZE_SMALL, HomeExtras.DOCK_SIZE_MEDIUM,
+            HomeExtras.DOCK_SIZE_LARGE};
+    private final TextView[] dockSizeChoices = new TextView[DOCK_SIZES.length];
+    private TextView dockGlassChoice;
+    private String dockSize;
+    private boolean dockGlass;
     private static final String[] CLOCK_FORMATS = {"system", "12", "24"};
     private final TextView[] clockChoices = new TextView[CLOCK_FORMATS.length];
     private TextView wallpaperChoice;
@@ -39,6 +49,21 @@ public final class LauncherSettingsActivity extends Activity {
     private TextView advancedChoice;
     private TextView followThemeChoice;
     private TextView openOnStartChoice;
+    private TextView adhanEnabledChoice;
+    private TextView todayTimesChoice;
+    private TextView hijriChoice;
+    private TextView occasionsChoice;
+    private TextView nightDimChoice;
+    private static final int REQUEST_WALLPAPER = 301;
+    private static final int[] ADHAN_VOLUMES = {10, 20, 30, 40};
+    private final TextView[] volumeChoices = new TextView[ADHAN_VOLUMES.length];
+    private static final int[] SLEEP_MINUTES = {0, 30, 60, 90};
+    private final TextView[] sleepChoices = new TextView[SLEEP_MINUTES.length];
+    private boolean adhanEnabled;
+    private int adhanVolume;
+    private boolean showHijri;
+    private boolean showOccasions;
+    private boolean showNightDim;
     private int columns;
     private int rowsBelowDock;
     private int dockOpacity;
@@ -50,6 +75,7 @@ public final class LauncherSettingsActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_launcher_settings);
+        applyArabicFont(findViewById(android.R.id.content));
         choices = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
         Config config = Config.load(this);
         View reorderChoice = findViewById(R.id.reorderChoice);
@@ -101,6 +127,27 @@ public final class LauncherSettingsActivity extends Activity {
                 refresh();
             });
         }
+        dockSize = HomeExtras.dockSize(this);
+        dockGlass = HomeExtras.dockGlassEnabled(this);
+        int[] dockSizeIds = {R.id.dockSmall, R.id.dockMedium, R.id.dockLarge};
+        for (int i = 0; i < dockSizeIds.length; i++) {
+            final String value = DOCK_SIZES[i];
+            dockSizeChoices[i] = findViewById(dockSizeIds[i]);
+            dockSizeChoices[i].setOnClickListener(v -> {
+                if (value.equals(dockSize)) return;
+                dockSize = value;
+                HomeExtras.prefs(this).edit().putString(HomeExtras.KEY_DOCK_SIZE, value).apply();
+                changed();
+                refresh();
+            });
+        }
+        dockGlassChoice = findViewById(R.id.dockGlassChoice);
+        dockGlassChoice.setOnClickListener(v -> {
+            dockGlass = !dockGlass;
+            HomeExtras.prefs(this).edit().putBoolean(HomeExtras.KEY_DOCK_GLASS, dockGlass).apply();
+            changed();
+            refresh();
+        });
         int[] clockIds = {R.id.clockSystem, R.id.clock12, R.id.clock24};
         for (int i = 0; i < clockIds.length; i++) {
             final String value = CLOCK_FORMATS[i];
@@ -121,10 +168,73 @@ public final class LauncherSettingsActivity extends Activity {
             reverseRow(columnChoices);
             reverseRow(rowChoices);
             reverseRow(dockChoices);
+            reverseRow(dockSizeChoices);
             reverseRow(clockChoices);
         }
         wallpaperChoice = findViewById(R.id.wallpaperChoice);
-        wallpaperChoice.setOnClickListener(v -> showWallpaperPicker());
+        wallpaperChoice.setOnClickListener(v -> startActivityForResult(
+                new Intent(this, WallpaperPickerActivity.class), REQUEST_WALLPAPER));
+
+        adhanEnabled = HomeExtras.adhanEnabled(this);
+        adhanVolume = HomeExtras.adhanVolumePct(this);
+        showHijri = HomeExtras.showHijri(this);
+        showOccasions = HomeExtras.showOccasions(this);
+        showNightDim = HomeExtras.showNightDim(this);
+        adhanEnabledChoice = findViewById(R.id.adhanEnabledChoice);
+        adhanEnabledChoice.setOnClickListener(v -> {
+            adhanEnabled = !adhanEnabled;
+            HomeExtras.prefs(this).edit().putBoolean(HomeExtras.KEY_ADHAN_ENABLED, adhanEnabled).apply();
+            refresh();
+        });
+        int[] volumeIds = {R.id.vol10, R.id.vol20, R.id.vol30, R.id.vol40};
+        for (int i = 0; i < volumeIds.length; i++) {
+            final int value = ADHAN_VOLUMES[i];
+            volumeChoices[i] = findViewById(volumeIds[i]);
+            volumeChoices[i].setOnClickListener(v -> {
+                if (adhanVolume == value) return;
+                adhanVolume = value;
+                HomeExtras.prefs(this).edit().putInt(HomeExtras.KEY_VOLUME_PCT, value).apply();
+                refresh();
+            });
+        }
+        todayTimesChoice = findViewById(R.id.todayTimesChoice);
+        todayTimesChoice.setOnClickListener(v -> startActivity(new Intent(this, PrayerTimesActivity.class)));
+        findViewById(R.id.testAdhanChoice).setOnClickListener(v -> {
+            AdhanService.start(this, PrayerSchedule.MAGHRIB);
+            Toast.makeText(this, R.string.home_test_adhan, Toast.LENGTH_SHORT).show();
+        });
+        findViewById(R.id.stopAdhanChoice).setOnClickListener(v -> {
+            startService(new Intent(this, AdhanService.class).setAction(AdhanService.ACTION_FINISH));
+            Toast.makeText(this, R.string.home_stop_adhan, Toast.LENGTH_SHORT).show();
+        });
+        hijriChoice = findViewById(R.id.hijriChoice);
+        hijriChoice.setOnClickListener(v -> {
+            showHijri = !showHijri;
+            HomeExtras.prefs(this).edit().putBoolean(HomeExtras.KEY_SHOW_HIJRI, showHijri).apply();
+            changed();
+            refresh();
+        });
+        occasionsChoice = findViewById(R.id.occasionsChoice);
+        occasionsChoice.setOnClickListener(v -> {
+            showOccasions = !showOccasions;
+            HomeExtras.prefs(this).edit().putBoolean(HomeExtras.KEY_SHOW_OCCASIONS, showOccasions).apply();
+            changed();
+            refresh();
+        });
+        nightDimChoice = findViewById(R.id.nightDimChoice);
+        nightDimChoice.setOnClickListener(v -> {
+            showNightDim = !showNightDim;
+            HomeExtras.prefs(this).edit().putBoolean(HomeExtras.KEY_NIGHT_DIM, showNightDim).apply();
+            changed();
+            refresh();
+        });
+        int[] sleepIds = {R.id.sleepOff, R.id.sleep30, R.id.sleep60, R.id.sleep90};
+        for (int i = 0; i < sleepIds.length; i++) {
+            final int minutes = SLEEP_MINUTES[i];
+            sleepChoices[i] = findViewById(sleepIds[i]);
+            sleepChoices[i].setOnClickListener(v -> setSleepTimer(minutes));
+        }
+
         animationsChoice = findViewById(R.id.animationsChoice);
         animationsChoice.setOnClickListener(v -> {
             animations = !animations;
@@ -158,6 +268,8 @@ public final class LauncherSettingsActivity extends Activity {
             choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
                     .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY).commit();
+            HomeExtras.prefs(this).edit().remove(HomeExtras.KEY_DOCK_SIZE)
+                    .remove(HomeExtras.KEY_DOCK_GLASS).apply();
             Config current = Config.load(this);
             columns = current.columns;
             rowsBelowDock = current.rowsBelowDock;
@@ -165,16 +277,24 @@ public final class LauncherSettingsActivity extends Activity {
             clockFormat = current.clockFormat;
             animations = current.animations;
             advancedEffects = current.animations && current.advancedEffects;
+            dockSize = HomeExtras.dockSize(this);
+            dockGlass = HomeExtras.dockGlassEnabled(this);
             changed();
             refresh();
         });
+        findViewById(R.id.quranSettingsChoice).setOnClickListener(v ->
+                open(new Intent().setComponent(new ComponentName(
+                        "com.gathin.quran", "com.gathin.quran.QuranSettingsActivity"))));
+        findViewById(R.id.makkahSettingsChoice).setOnClickListener(v ->
+                open(new Intent().setComponent(new ComponentName(
+                        "com.gathin.makkah", "com.gathin.makkah.SettingsActivity"))));
         findViewById(R.id.defaultHomeChoice).setOnClickListener(v ->
                 open(new Intent(this, HomeSettingsActivity.class)));
         findViewById(R.id.tvSettingsChoice).setOnClickListener(v ->
                 open(SystemSettings.intent(this, Settings.ACTION_SETTINGS)));
         refresh();
         if (config.launcherSettingsButton) reorderChoice.requestFocus();
-        else columnChoices[Math.max(0, Math.min(columns - 4, 3))].requestFocus();
+        else wallpaperChoice.requestFocus();
     }
 
     private void reverseRow(TextView[] views) {
@@ -183,40 +303,42 @@ public final class LauncherSettingsActivity extends Activity {
         for (int i = views.length - 1; i >= 0; i--) row.addView(views[i]);
     }
 
-    private void showWallpaperPicker() {
-        File dir = Config.dir(this);
-        List<File> images = new java.util.ArrayList<>(WallpaperRotation.images(
-                dir == null ? null : new File(dir, "wallpapers")));
-        // A theme with a single wallpaper.jpg offers that picture too (Config maps the choice back to it).
-        File single = dir == null ? null : new File(dir, Config.WALLPAPER_NAME);
-        if (single != null && single.isFile()) images.add(0, single);
-        String[] labels = new String[images.size() + 1];
-        for (int i = 0; i < images.size(); i++) labels[i] = images.get(i).getName();
-        labels[images.size()] = getString(R.string.wallpaper_none);
-        String current = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
-        int checked = "none".equals(current) ? images.size()
-                : indexOf(images, current);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.wallpaper_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    if (which == images.size()) {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY, "none").apply();
-                    } else {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY,
-                                images.get(which).getName()).apply();
-                    }
-                    changed();
-                    Toast.makeText(this, R.string.wallpaper_applied, Toast.LENGTH_SHORT).show();
-                    refresh();
-                })
-                .setNeutralButton(R.string.wallpaper_theme_default, (dialog, which) -> {
-                    choices.edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
-                    changed();
-                    refresh();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_WALLPAPER && resultCode == RESULT_OK && data != null) {
+            String pick = data.getStringExtra(WallpaperPickerActivity.EXTRA_CHOICE);
+            if (pick == null || WallpaperPickerActivity.CHOICE_AUTO.equals(pick)) {
+                choices.edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
+            } else {
+                choices.edit().putString(Config.WALLPAPER_CHOICE_KEY, pick).apply();
+            }
+            changed();
+            Toast.makeText(this, R.string.wallpaper_applied, Toast.LENGTH_SHORT).show();
+            refresh();
+        }
+    }
+
+    private void applyArabicFont(View view) {
+        if (view instanceof TextView) {
+            ((TextView) view).setTypeface(UiFont.get(this, R.string.font_arabic_medium));
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) applyArabicFont(group.getChildAt(i));
+        }
+    }
+
+    private void setSleepTimer(int minutes) {
+        if (minutes <= 0) {
+            HomeExtras.prefs(this).edit().remove(HomeExtras.KEY_SLEEP_AT).apply();
+            Toast.makeText(this, R.string.home_sleep_cancelled, Toast.LENGTH_SHORT).show();
+        } else {
+            long at = System.currentTimeMillis() + minutes * 60_000L;
+            HomeExtras.prefs(this).edit().putLong(HomeExtras.KEY_SLEEP_AT, at).apply();
+            Toast.makeText(this, getString(R.string.home_sleep_set, minutes), Toast.LENGTH_SHORT).show();
+        }
+        refresh();
     }
 
     /** Off, then every app with a TV entry point by name. Saved at once; it is read on the next boot. */
@@ -267,14 +389,6 @@ public final class LauncherSettingsActivity extends Activity {
         }
     }
 
-    private static int indexOf(List<File> images, String name) {
-        if (name == null) return -1;
-        for (int i = 0; i < images.size(); i++) {
-            if (images.get(i).getName().equals(name)) return i;
-        }
-        return -1;
-    }
-
     /**
      * A choice was saved. Home rebuilds when it next resumes because the change count moved, whether these
      * settings are left with Back or with the remote's Home button (which cancels the activity result).
@@ -302,6 +416,11 @@ public final class LauncherSettingsActivity extends Activity {
         for (int i = 0; i < dockChoices.length; i++) {
             dockChoices[i].setSelected(dockOpacity == DOCK_OPACITIES[i]);
         }
+        for (int i = 0; i < dockSizeChoices.length; i++) {
+            dockSizeChoices[i].setSelected(DOCK_SIZES[i].equals(dockSize));
+        }
+        dockGlassChoice.setText(getString(R.string.dock_glass_state,
+                getString(dockGlass ? R.string.on : R.string.off)));
         for (int i = 0; i < clockChoices.length; i++) {
             clockChoices[i].setSelected(CLOCK_FORMATS[i].equals(clockFormat));
         }
@@ -314,8 +433,30 @@ public final class LauncherSettingsActivity extends Activity {
         String wallpaperCurrent = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
         wallpaperChoice.setText(getString(R.string.wallpaper_state,
                 "none".equals(wallpaperCurrent) ? getString(R.string.wallpaper_none)
-                        : wallpaperCurrent != null ? wallpaperCurrent
+                        : wallpaperCurrent != null ? WallpaperNames.displayName(this, wallpaperCurrent)
                         : getString(R.string.wallpaper_theme_default)));
+        adhanEnabledChoice.setText(getString(R.string.home_adhan_enabled_state,
+                getString(adhanEnabled ? R.string.on : R.string.off)));
+        for (int i = 0; i < volumeChoices.length; i++) {
+            volumeChoices[i].setSelected(adhanVolume == ADHAN_VOLUMES[i]);
+        }
+        todayTimesChoice.setText(R.string.home_today_times);
+        hijriChoice.setText(getString(R.string.home_hijri_state, getString(showHijri ? R.string.on : R.string.off)));
+        occasionsChoice.setText(getString(R.string.home_occasions_state, getString(showOccasions ? R.string.on : R.string.off)));
+        nightDimChoice.setText(getString(R.string.home_night_dim_state, getString(showNightDim ? R.string.on : R.string.off)));
+        long sleepAt = HomeExtras.sleepAt(this);
+        int activeSleep = sleepAt > System.currentTimeMillis()
+                ? Math.max(1, (int) Math.ceil((sleepAt - System.currentTimeMillis()) / 60_000.0)) : 0;
+        for (int i = 0; i < sleepChoices.length; i++) {
+            boolean selected;
+            if (SLEEP_MINUTES[i] == 0) {
+                selected = activeSleep == 0;
+            } else {
+                int previous = SLEEP_MINUTES[i - 1];
+                selected = activeSleep > previous && activeSleep <= SLEEP_MINUTES[i];
+            }
+            sleepChoices[i].setSelected(selected);
+        }
         openOnStartChoice.setText(getString(R.string.open_on_start_state, openOnStartLabel()));
         followThemeChoice.setSelected(!hasOnTvChoices());
     }
@@ -324,7 +465,9 @@ public final class LauncherSettingsActivity extends Activity {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
-                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY);
+                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY)
+                || HomeExtras.prefs(this).contains(HomeExtras.KEY_DOCK_SIZE)
+                || HomeExtras.prefs(this).contains(HomeExtras.KEY_DOCK_GLASS);
     }
 
     private void open(Intent intent) {
