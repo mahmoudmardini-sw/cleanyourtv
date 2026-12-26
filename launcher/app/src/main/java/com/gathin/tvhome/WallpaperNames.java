@@ -30,6 +30,12 @@ final class WallpaperNames {
             case "city-05-constantine.jpg": return "جسر قسنطينة";
             case "city-06-algiers.jpg": return "خليج الجزائر";
             case "city-07-istanbul.jpg": return "آيا صوفيا";
+            case "family-01-mosque.jpg": return "العيلة ١ · الجامع";
+            case "family-02-selfie.jpg": return "العيلة ٢ · سيلفي";
+            case "family-03-corniche.jpg": return "العيلة ٣ · الكورنيش";
+            case "family-04-dome.jpg": return "العيلة ٤ · القبة";
+            case "family-05-sea.jpg": return "العيلة ٥ · البحر";
+            case "family-06-sunset.jpg": return "العيلة ٦ · الغروب";
             default: return name;
         }
     }

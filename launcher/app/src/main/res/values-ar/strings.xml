@@ -124,9 +124,10 @@
     <string name="wallpaper_theme_default">تلقائي حسب الوقت</string>
     <string name="prayer_times_title">مواقيت الصلاة</string>
     <string name="home_night_dim_state">التعتيم الليلي التلقائي: %1$s</string>
-    <string name="apps_settings_section">تطبيقات القرآن ومكة</string>
+    <string name="apps_settings_section">تطبيقات القرآن ومكة والسنة</string>
     <string name="quran_settings_row">إعدادات القرآن</string>
     <string name="makkah_settings_row">إعدادات مكة المكرمة</string>
+    <string name="sunnah_settings_row">إعدادات السنة النبوية</string>
     <string name="dock_size_label">حجم أيقونات الشريط</string>
     <string name="dock_size_small">صغير</string>
     <string name="dock_size_medium">متوسط</string>

@@ -288,6 +288,9 @@ public final class LauncherSettingsActivity extends Activity {
         findViewById(R.id.makkahSettingsChoice).setOnClickListener(v ->
                 open(new Intent().setComponent(new ComponentName(
                         "com.gathin.makkah", "com.gathin.makkah.SettingsActivity"))));
+        findViewById(R.id.sunnahSettingsChoice).setOnClickListener(v ->
+                open(new Intent().setComponent(new ComponentName(
+                        "com.gathin.sunnah", "com.gathin.sunnah.SettingsActivity"))));
         findViewById(R.id.defaultHomeChoice).setOnClickListener(v ->
                 open(new Intent(this, HomeSettingsActivity.class)));
         findViewById(R.id.tvSettingsChoice).setOnClickListener(v ->

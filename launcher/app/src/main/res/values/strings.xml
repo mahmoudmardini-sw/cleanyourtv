@@ -176,9 +176,10 @@
     <string name="home_wallpaper_auto">Automatic by time of day</string>
     <string name="prayer_times_title">Prayer times</string>
     <string name="home_night_dim_state">Automatic night dimming: %1$s</string>
-    <string name="apps_settings_section">Quran and Makkah apps</string>
+    <string name="apps_settings_section">Quran, Makkah and Sunnah apps</string>
     <string name="quran_settings_row">Quran settings</string>
     <string name="makkah_settings_row">Makkah settings</string>
+    <string name="sunnah_settings_row">Sunnah settings</string>
     <string name="dock_size_label">Dock icon size</string>
     <string name="dock_size_small">Small</string>
     <string name="dock_size_medium">Medium</string>
